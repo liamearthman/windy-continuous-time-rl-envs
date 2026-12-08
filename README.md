@@ -13,76 +13,55 @@ Use these IDs with the continuous-time runner, `benchmarks.run_ct_rl`.
 | `pendulum` | Stabilize the same upright target with deterministic dynamics. | Use the same reset seed as the windy replay to compare the two saved policies. |
 | `acrobot` | Swing up a two-link arm using elbow torque. Wind acts on the unactuated shoulder. | The episode ends when the tip clears the horizontal goal line or the time limit expires. |
 
-### Watch the saved policies on this Mac
+### Set up the download
 
-Open the GIFs in `~/ct-rl-previews/` to watch immediately. The commands below regenerate them using the existing checkout and checkpoints. Run them from the repository root so the benchmark can find its hyperparameter tables. Invoke the virtual environment's Python directly because its activation script references the checkout's old path.
+Unzip the GitHub download (or clone the repository), then open a terminal in the folder containing this README and `requirements.txt`. Create a Python 3.11 environment and install the dependencies once:
 
-```bash
-cd ~/ct-rl-local/ct-rl
-export MUJOCO_GL=disable
+```sh
+conda create -n ct-rl python=3.11
+conda activate ct-rl
+python -m pip install -r requirements.txt
 ```
 
-**Cart-pole.** The repository includes an [annotated GIF renderer](benchmarks/render_cartpole.py). These commands replay the 300,000-step CT-SAC checkpoint and a zero-force baseline with the same seed. At a 0.01-second simulation step, saving every fourth step at 25 fps gives real-time playback.
+An existing Python 3.11 virtual environment also works. Run the following commands from the same folder with that environment active.
 
-```bash
-.venv/bin/python -m benchmarks.render_cartpole \
-  --model save_cartpole/ct_sac/cartpole/top/seed_0/*/*_300000_steps.pth \
-  --seed 0 --stride 4 --fps 25 --out ~/ct-rl-previews/cartpole.gif
+### Watch the saved CT-SAC policies
 
-.venv/bin/python -m benchmarks.render_cartpole \
-  --policy zero --seed 0 --stride 4 --fps 25 --out ~/ct-rl-previews/cartpole-zero.gif
+The download includes three example checkpoints under [benchmarks/checkpoints](benchmarks/checkpoints) and a deterministic pendulum checkpoint under `save_seeds/`. Each command creates a looping GIF in `previews/`. Open the GIF in a web browser to play it.
+
+```sh
+python -m benchmarks.render_cartpole --model benchmarks/checkpoints/cartpole.pth --seed 0 --out previews/cartpole.gif
+python -m benchmarks.render_pendulum_acrobot windypendulum --model benchmarks/checkpoints/windypendulum.pth
+python -m benchmarks.render_pendulum_acrobot acrobot --model benchmarks/checkpoints/acrobot.pth
+python -m benchmarks.render_pendulum_acrobot pendulum --model save_seeds/ct_sac/pendulum/top/seed_0/dt_0_01_maxs_1000_2026-06-21_17-28-46/final_model.pth
 ```
 
-The zero-force replay also works in a fresh checkout with dependencies installed. To change the wind, set `--sigma_gust` (baseline disturbance) or `--sigma_turb` (speed-dependent disturbance). Set both to zero for calm conditions.
+The cart-pole example uses the 300,000-step checkpoint, with every fourth simulation step rendered at 25 fps. The windy-pendulum example uses a 25-frame observation history, gust strength 0.1, turbulence 0.05, and the v1 reward. The acrobot example uses a 16-frame history and an elbow torque limit of 1.0. Its replay can reach the time limit before the tip clears the goal.
 
-**Pendulum and acrobot.** The local helper at `~/ct-rl-previews/replay.py` lives alongside the GIFs, outside the repository. From the same repository root, run:
+### Compare with zero control
 
-```bash
-.venv/bin/python ~/ct-rl-previews/replay.py windypendulum
-.venv/bin/python ~/ct-rl-previews/replay.py pendulum
-.venv/bin/python ~/ct-rl-previews/replay.py acrobot
+Omit `--model` to replay the same initial condition and wind seed with zero force or torque. Use a second output filename to keep both versions.
+
+```sh
+python -m benchmarks.render_cartpole --seed 0 --out previews/cartpole-zero.gif
+python -m benchmarks.render_pendulum_acrobot windypendulum --seed 3 --out previews/windypendulum-zero.gif
+python -m benchmarks.render_pendulum_acrobot acrobot --seed 3 --out previews/acrobot-zero.gif
 ```
 
-Each command writes `~/ct-rl-previews/<environment ID>.gif` and defaults to reset seed 3. To see what the controller contributes, replay the same seed with zero torque and save it under a second name:
-
-```bash
-.venv/bin/python ~/ct-rl-previews/replay.py acrobot \
-  --seed 3 --policy zero --out ~/ct-rl-previews/acrobot-zero.gif
-```
+For cart-pole, change `--sigma_gust` for the baseline disturbance and `--sigma_turb` for the speed-dependent disturbance. Set both to zero for calm conditions.
 
 ### Train a new CT-SAC policy
 
-Use any ID in the table with `--env_id`. This example trains the windy pendulum for 200,000 steps, writes logs to `log_windy/`, and saves checkpoints under `save_windy/`:
+For headless training of these custom tasks, set `MUJOCO_GL=disable` in the terminal first. Use `export MUJOCO_GL=disable` on macOS/Linux or `$env:MUJOCO_GL='disable'` in PowerShell. The GIF renderers set this automatically.
 
-```bash
-.venv/bin/python -m benchmarks.run_ct_rl \
-  --algos ct_sac --env_id windypendulum --mode top --seed 0 \
-  --obs_window 25 --reward_version v1 --sigma_gust 0.1 --sigma_turb 0.05 \
-  --total_timesteps 200000 \
-  --log_root log_windy --save_root save_windy --n_eval_episodes 10
+```sh
+python -m benchmarks.run_ct_rl --algos ct_sac --env_id windypendulum --mode top --seed 0 --total_timesteps 200000 --log_root log_windy --save_root save_windy --n_eval_episodes 10
 ```
 
-The wind, reward, and observation flags match the saved windy-pendulum policy used by the replay helper. Its actor expects 25 angle measurements (50 inputs from cosine and sine). The current `top` preset defaults to four measurements, so keep `--obs_window 25` when reproducing that configuration. For cart-pole, acrobot, or deterministic pendulum, omit that line to use the selected environment's own preset. Use `--total_timesteps 5` for a quick check that the runner starts and saves a checkpoint.
+Substitute any environment ID from the table. The CT-SAC `top` presets match the observation dimensions of the bundled checkpoints. Use `--total_timesteps 5` to check startup and checkpoint saving. To watch your own run, pass its `final_model.pth` to the corresponding renderer with `--model`. If you trained with a different observation history, pass the same `--obs_window` to the renderer.
 
 # What is different than original CT-RL
 The main difference is that there is a custom implement pendulum environment, that uses strang-splitting for integration, so that we can compare ct-rl to PHAST on the same environment. You will find the environment in the environment directory, and there are added metrics capabilities for comparison. 
-
-## Installation & Setup
-
-It is recommended to use a Conda environment to manage dependencies.
-
-1. **Create and activate a Conda environment:**
-   ```bash
-   conda create -n ct-rl python=3.9
-   conda activate ct-rl
-   ```
-
-2. **Install dependencies:**
-   You can install the required packages using the provided `requirements.txt`.
-   ```bash
-   pip install -r requirements.txt
-   ```
-   *Note: If you need to generate a new requirements file based on imports, you can use `pipreqs`.*
 
 ## Training
 

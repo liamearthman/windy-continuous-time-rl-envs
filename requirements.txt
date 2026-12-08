@@ -5,6 +5,7 @@ matplotlib
 cloudpickle
 tensorboard
 imageio
+pillow>=10.4
 opencv-python
 torch
 

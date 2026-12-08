@@ -15,6 +15,12 @@ from environment.monitor import Monitor
 from environment.vec_env import VecContinuousEnv
 from environment.trading_env import TradingContinuousEnv
 from environment.PendulumEnv import PendulumEnv, PendulumParams
+from environment.windypendulumenv import (
+    WindyPendulumEnv,
+    PendulumParams as WindyPendulumParams,
+)
+from environment.cartpole import CartPoleEnv
+from environment.npacrobot import WindyAcrobotEnv
 from environment.base import ContinuousEnv
 from algorithms.ct_sac import CTSAC
 from algorithms.ct_td3 import CTTD3
@@ -86,10 +92,17 @@ def make_ct_env(
     """
     Build a single continuous-time environment instance.
     """
-    # Keys only PendulumEnv accepts; strip them before handing kwargs to the
-    # DMC/trading envs, which reject unknown keyword arguments.
-    pend_only_keys = {"q_only", "obs_window", "meas_noise_std"}
-    shared_kwargs = {k: v for k, v in env_kwargs.items() if k not in pend_only_keys}
+    sensor_keys = {"q_only", "obs_window"}
+    wind_keys = {"sigma_gust", "sigma_turb"}
+    time_keys = {"dt", "max_steps"}
+    custom_keys = sensor_keys | wind_keys | {
+        "meas_noise_std", "wind_sigma", "reward_version", "hold_eps", "hold_bonus",
+        "init_mode", "torque_limit", "goal_height", "hold_rate", "smooth_eps",
+    }
+    shared_kwargs = {k: v for k, v in env_kwargs.items() if k not in custom_keys}
+
+    def options(keys):
+        return {k: v for k, v in env_kwargs.items() if k in keys and v is not None}
 
     if env_id == "trading":
         env = TradingContinuousEnv(
@@ -99,12 +112,23 @@ def make_ct_env(
         )
 
     elif env_id == "pendulum":
-        pend_keys = {"dt", "max_torque", "min_torque", "max_steps"} | pend_only_keys
-        # Drop None (empty CSV cells) so PendulumEnv falls back to its defaults.
-        pend_kwargs = {
-            k: v for k, v in env_kwargs.items() if k in pend_keys and v is not None
+        keys = time_keys | sensor_keys | {"max_torque", "min_torque", "meas_noise_std"}
+        env = PendulumEnv(params=PendulumParams(), **options(keys))
+
+    elif env_id == "windypendulum":
+        keys = time_keys | sensor_keys | wind_keys | {
+            "max_torque", "min_torque", "reward_version", "hold_eps", "hold_bonus", "init_mode",
         }
-        env = PendulumEnv(params=PendulumParams(), **pend_kwargs)
+        env = WindyPendulumEnv(params=WindyPendulumParams(), **options(keys))
+
+    elif env_id == "acrobot":
+        keys = time_keys | sensor_keys | wind_keys | {
+            "torque_limit", "reward_version", "goal_height", "hold_bonus", "hold_rate",
+        }
+        env = WindyAcrobotEnv(**options(keys))
+
+    elif env_id == "cartpole":
+        env = CartPoleEnv(**options(time_keys | sensor_keys | wind_keys | {"smooth_eps"}))
 
     else:
         if "-" not in env_id:
@@ -136,6 +160,10 @@ def run_algorithm(
     desc: str,
     n_eval_episodes: int = 10,
     eval_range: str | None = None,
+    sigma_gust: float | None = None,
+    sigma_turb: float | None = None,
+    obs_window: int | None = None,
+    reward_version: str | None = None,
 ):
     """
     Runs a single RL algorithm experiment.
@@ -180,6 +208,13 @@ def run_algorithm(
 
     if total_timesteps_override is not None:
         total_timesteps = total_timesteps_override
+
+    overrides = {"sigma_gust": sigma_gust, "sigma_turb": sigma_turb,
+                 "obs_window": obs_window, "reward_version": reward_version}
+    for key, value in overrides.items():
+        if value is not None:
+            env_kwargs[key] = value
+            eval_env_kwargs[key] = value
 
     # Build logs and saved_models save paths
     log_dir = build_save_path(log_root_dir, algo, env_id, mode, seed, env_kwargs, desc)
@@ -388,6 +423,10 @@ def parse_args():
         default="Q3_2025",
         help="Evaluation quarters for the trading environment",
     )
+    parser.add_argument("--sigma_gust", type=float, help="Baseline disturbance in a windy task.")
+    parser.add_argument("--sigma_turb", type=float, help="Speed-dependent disturbance in a windy task.")
+    parser.add_argument("--obs_window", type=int, help="Number of position measurements per observation.")
+    parser.add_argument("--reward_version", help="Reward variant for windy pendulum or acrobot.")
     return parser.parse_args()
 
 
@@ -415,6 +454,10 @@ def main():
                 desc=args.desc,
                 n_eval_episodes=args.n_eval_episodes,
                 eval_range=eval_range,
+                sigma_gust=args.sigma_gust,
+                sigma_turb=args.sigma_turb,
+                obs_window=args.obs_window,
+                reward_version=args.reward_version,
             )
         except (FileNotFoundError, KeyError) as e:
             print(f"\nCould not run {algo} due to a configuration error: {e}\n")
