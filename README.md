@@ -50,6 +50,76 @@ python -m benchmarks.render_pendulum_acrobot acrobot --seed 3 --out previews/acr
 
 For cart-pole, change `--sigma_gust` for the baseline disturbance and `--sigma_turb` for the speed-dependent disturbance. Set both to zero for calm conditions.
 
+### Compare Energy–Casimir, IDA-PBC, and CT-SAC
+
+Choose the controller for the task you want to run. The single pendulum accepts torque at its pivot, the cart-pole accepts force on the cart, and the acrobot accepts torque at its elbow. Each analytic law uses the dynamics of its own plant.
+
+| Task | Analytic controllers | Other comparisons |
+| --- | --- | --- |
+| `pendulum`, `windypendulum` | Energy–Casimir and pendulum IDA-PBC (example below) | CT-SAC and zero torque |
+| `cartpole` | Cart-pole IDA-PBC in the local research checkout | CT-SAC and zero force |
+| `acrobot` | This checkout has no acrobot-specific Energy–Casimir or IDA-PBC implementation. | CT-SAC and zero elbow torque |
+
+#### Single-pendulum comparison from a GitHub download
+
+The following example runs with the repository dependencies and no checkpoint. From the repository root, paste it into Python or save it as `compare_pendulum.py` and run `python compare_pendulum.py`. It uses the repository’s [IDA-PBC law and closed-loop simulator](inverse_problem/control.py) and defines the stateful Energy–Casimir law inline. Each policy starts 0.3 radians from upright with zero momentum and receives the same sequence of wind draws.
+
+```python
+from math import pi, remainder
+from inverse_problem.control import IDAPBC, run_closed_loop
+from inverse_problem.pendulum import Params
+
+plant = Params.from_physical(m=1, L=1, g=9.81, b_base=0.3, b_amp=0.5,
+                             sigma_gust=0.1, sigma_turb=0.05)
+initial = (pi + 0.3, 0.0)  # (angle, angular momentum)
+dt = 0.01
+
+def energy_casimir(initial_angle):
+    xi = remainder(initial_angle - pi, 2 * pi)
+
+    def torque(state):
+        nonlocal xi
+        angle, momentum = state
+        omega = momentum / plant.inertia
+        error = remainder(angle - pi, 2 * pi)
+        u = -15.0 * xi - 2.0 * omega
+        xi += dt * (omega + 5.0 * (error - xi))
+        return u
+
+    return torque
+
+policies = {
+    "Energy–Casimir": energy_casimir(initial[0]),
+    "IDA-PBC": IDAPBC(plant).act,
+    "Zero torque": lambda state: 0.0,
+}
+for name, policy in policies.items():
+    result = run_closed_loop(policy, plant, initial, dt=dt, n_steps=1000, seed=3)
+    print(name, result.summary())
+```
+
+Read the final angular error alongside the control effort (the time integral of squared torque). Set both wind coefficients to zero for a calm run. For a new episode, construct the Energy–Casimir policy again to reset its internal state. The analytic laws have access to angle and momentum. The bundled CT-SAC policies receive a history of position measurements, so sensor access differs even with the same reset seed.
+
+#### Plot comparisons in the local research checkout
+
+These commands use the comparison helper installed at `~/ct-rl-previews/compare_controllers.py` on the development Mac. The helper and the `PHAST/` controller modules it imports live outside the GitHub download. Run from the checkout that contains the saved research checkpoints:
+
+```sh
+cd ~/ct-rl-local/ct-rl
+compare="$HOME/ct-rl-previews/compare_controllers.py"
+
+.venv/bin/python "$compare" windypendulum casimir ida-pbc --seed 3
+.venv/bin/python "$compare" pendulum casimir ida-pbc --seed 3
+
+.venv/bin/python "$compare" cartpole ida-pbc ct-sac zero --seed 0 \
+  --model save_cartpole/ct_sac/cartpole/top/seed_0/*/*_300000_steps.pth
+
+.venv/bin/python "$compare" acrobot ct-sac zero --seed 3 \
+  --model save_acro/ct_sac/acrobot/top/seed_0/*/final_model.pth
+```
+
+To include the trained policy in the windy-pendulum plot, add `ct-sac` and pass `--model save_heun_g0.1_t0.05/ct_sac/windypendulum/top/seed_0/*/final_model.pth`. Each command writes `~/ct-rl-previews/<task>-controllers.png` with motion above and applied force or torque below. Acrobot’s motion panel shows tip height. Use `--out` to keep plots from different seeds.
+
 ### Train a new CT-SAC policy
 
 For headless training of these custom tasks, set `MUJOCO_GL=disable` in the terminal first. Use `export MUJOCO_GL=disable` on macOS/Linux or `$env:MUJOCO_GL='disable'` in PowerShell. The GIF renderers set this automatically.
