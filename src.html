@@ -1,0 +1,1023 @@
+<title>Windy Pendulum Control: CT-SAC and an Oracle Energy–Casimir Controller</title>
+
+<!--
+═══════════════════════════════════════════════════════════════════════════
+  ACADEMIC PROJECT PAGE — SCAFFOLD
+  Everything wrapped in <span class="ph">…</span> or marked EDIT is a slot
+  for you to fill. Placeholders render in a muted, dotted-underline style so
+  you can see at a glance what is still unwritten. Delete the .ph wrapper as
+  you replace each one.
+
+  FIGURES
+  Drop images into ./figures/ using the filenames referenced below and they
+  appear automatically. Until a file exists, a labelled empty frame shows in
+  its place (handled by the onerror hook on each <img>).
+
+  MATH — write plain LaTeX
+  Inline:  $\theta^\star = \pi$
+  Display: $$ \dot p = -mgL\sin\theta - D(\theta)\tfrac{p}{I} + u $$
+  Display math is wrapped in the .eq block automatically — you don't add it.
+  For a literal dollar sign, escape it: \$
+  Math inside <pre>, <code>, <script>, <style> or an HTML comment is ignored.
+
+  THIS IS THE FILE YOU EDIT. Running `npm run build` renders the LaTeX and
+  writes index.html — open that one in the browser, and never edit it, since
+  each build overwrites it.
+═══════════════════════════════════════════════════════════════════════════
+-->
+
+<style>
+  /* ── Tokens ───────────────────────────────────────────────────────── */
+  :root {
+    --paper:   #FCFCFD;
+    --well:    #F1F3F7;
+    --ink:     #14181D;
+    --ink-2:   #4A525C;
+    --ink-3:   #7F8894;
+    --rule:    #DCE0E8;
+    --rule-2:  #EBEEF3;
+    --model:   #2D5BE3;   /* model-based  — Casimir / structured */
+    --free:    #C0304C;   /* model-free   — RL / learned */
+    --shadow:  0 1px 2px rgba(20, 24, 29, .05), 0 8px 24px -12px rgba(20, 24, 29, .18);
+
+    --serif: Charter, "Bitstream Charter", "Iowan Old Style", "Source Serif Pro", Georgia, "Times New Roman", serif;
+    --sans:  -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono:  ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+    --measure: 42rem;
+    --rail: 8.5rem;
+    --gap: 2.75rem;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper:  #0E1114;
+      --well:   #171B21;
+      --ink:    #E6E9ED;
+      --ink-2:  #A3ADB9;
+      --ink-3:  #6E7885;
+      --rule:   #262C34;
+      --rule-2: #1D222A;
+      --model:  #729CFF;
+      --free:   #F2748C;
+      --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 8px 24px -12px rgba(0, 0, 0, .7);
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --paper:  #0E1114;
+    --well:   #171B21;
+    --ink:    #E6E9ED;
+    --ink-2:  #A3ADB9;
+    --ink-3:  #6E7885;
+    --rule:   #262C34;
+    --rule-2: #1D222A;
+    --model:  #729CFF;
+    --free:   #F2748C;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 8px 24px -12px rgba(0, 0, 0, .7);
+  }
+
+  :root[data-theme="light"] {
+    --paper:  #FCFCFD;
+    --well:   #F1F3F7;
+    --ink:    #14181D;
+    --ink-2:  #4A525C;
+    --ink-3:  #7F8894;
+    --rule:   #DCE0E8;
+    --rule-2: #EBEEF3;
+    --model:  #2D5BE3;
+    --free:   #C0304C;
+    --shadow: 0 1px 2px rgba(20, 24, 29, .05), 0 8px 24px -12px rgba(20, 24, 29, .18);
+  }
+
+  /* ── Base ─────────────────────────────────────────────────────────── */
+  * { box-sizing: border-box; }
+
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--serif);
+    font-size: 17px;
+    line-height: 1.62;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  a { color: var(--model); text-underline-offset: .18em; text-decoration-thickness: .06em; }
+  a:hover { color: var(--ink); }
+  a:focus-visible,
+  button:focus-visible { outline: 2px solid var(--model); outline-offset: 3px; border-radius: 2px; }
+
+  ::selection { background: color-mix(in srgb, var(--model) 22%, transparent); }
+
+  /* ── Top bar ──────────────────────────────────────────────────────── */
+  .topbar {
+    position: sticky; top: 0; z-index: 40;
+    display: flex; align-items: center; gap: 1.5rem;
+    padding: .55rem clamp(1rem, 4vw, 3rem);
+    background: color-mix(in srgb, var(--paper) 88%, transparent);
+    backdrop-filter: saturate(1.6) blur(10px);
+    border-bottom: 1px solid var(--rule-2);
+    font-family: var(--sans);
+    font-size: .72rem;
+  }
+
+  .topbar .mark {
+    font-weight: 700; letter-spacing: .1em; text-transform: uppercase;
+    color: var(--ink); text-decoration: none; white-space: nowrap;
+  }
+
+  .topbar nav { display: flex; gap: 1.1rem; overflow-x: auto; scrollbar-width: none; }
+  .topbar nav::-webkit-scrollbar { display: none; }
+
+  .topbar nav a {
+    color: var(--ink-3); text-decoration: none; white-space: nowrap;
+    padding-block: .2rem; border-bottom: 1.5px solid transparent;
+    transition: color .15s ease, border-color .15s ease;
+  }
+  .topbar nav a:hover { color: var(--ink); }
+  .topbar nav a[aria-current="true"] { color: var(--ink); border-bottom-color: var(--model); }
+
+  /* ── Page grid ────────────────────────────────────────────────────── */
+  .page { max-width: 72rem; margin-inline: auto; padding: 0 clamp(1rem, 4vw, 3rem) 6rem; }
+
+  .sec {
+    display: grid;
+    grid-template-columns: minmax(0, var(--measure));
+    gap: 0 var(--gap);
+    padding-block: 2.4rem;
+    border-top: 1px solid var(--rule-2);
+  }
+  .sec:first-of-type { border-top: 0; }
+
+  /* On wide screens a third, flexible column lets figures run past the text
+     measure while still starting at the text's left edge. */
+  @media (min-width: 62rem) {
+    .sec { grid-template-columns: var(--rail) minmax(0, var(--measure)) 1fr; }
+  }
+
+  .rail { grid-column: 1; }
+  .col  { grid-column: 1; min-width: 0; }
+  @media (min-width: 62rem) { .col { grid-column: 2; } }
+
+  .eyebrow {
+    display: block;
+    font-family: var(--sans);
+    font-size: .68rem; font-weight: 600;
+    letter-spacing: .13em; text-transform: uppercase;
+    color: var(--ink-3);
+    padding-top: .5rem;
+  }
+  @media (min-width: 62rem) {
+    .rail .eyebrow { position: sticky; top: 4rem; text-align: right; }
+  }
+  @media (max-width: 61.99rem) {
+    .rail .eyebrow { padding-bottom: .75rem; }
+  }
+
+  /* ── Type ─────────────────────────────────────────────────────────── */
+  h1 {
+    font-size: clamp(2rem, 4.4vw, 2.9rem);
+    line-height: 1.14;
+    font-weight: 600;
+    letter-spacing: -.018em;
+    text-wrap: balance;
+    margin: 0 0 1.1rem;
+  }
+
+  h2 {
+    font-size: 1.35rem; font-weight: 600; letter-spacing: -.012em;
+    text-wrap: balance; margin: 0 0 .85rem;
+  }
+
+  h3 {
+    font-family: var(--sans);
+    font-size: .82rem; font-weight: 650;
+    letter-spacing: .04em;
+    text-wrap: balance;
+    margin: 2rem 0 .6rem; color: var(--ink);
+  }
+
+  h4 {
+    font-family: var(--sans);
+    font-size: .78rem; font-weight: 650;
+    letter-spacing: .02em; color: var(--ink-2);
+    text-wrap: balance;
+    margin: 1.6rem 0 .5rem;
+  }
+
+  p { margin: 0 0 1.05rem; }
+  .col > p:last-child { margin-bottom: 0; }
+
+  .lead { font-size: 1.075rem; color: var(--ink); }
+
+  ul, ol { margin: 0 0 1.05rem; padding-left: 1.2rem; }
+  li { margin-bottom: .45rem; }
+  li::marker { color: var(--ink-3); }
+
+  strong { font-weight: 650; }
+
+  /* placeholder slot — delete the wrapper once written */
+  .ph {
+    color: var(--ink-3);
+    font-style: italic;
+    text-decoration: underline dotted color-mix(in srgb, var(--ink-3) 55%, transparent);
+    text-underline-offset: .22em;
+  }
+
+  /* ── Header block ─────────────────────────────────────────────────── */
+  .masthead { padding-block: 3.2rem 2rem; }
+
+  .authors {
+    font-size: 1rem; line-height: 1.5;
+    margin: 0 0 .5rem; color: var(--ink);
+  }
+  .authors a { text-decoration: none; }
+  .authors a:hover { text-decoration: underline; }
+
+  .affil {
+    font-family: var(--sans);
+    font-size: .78rem; line-height: 1.55;
+    color: var(--ink-2); margin: 0 0 1.4rem;
+  }
+  sup { font-size: .68em; vertical-align: super; line-height: 0; }
+
+  .links { display: flex; flex-wrap: wrap; gap: .5rem; }
+
+  .links a {
+    display: inline-flex; align-items: center; gap: .4rem;
+    font-family: var(--sans); font-size: .78rem; font-weight: 550;
+    text-decoration: none;
+    color: var(--ink);
+    padding: .38rem .8rem;
+    border: 1px solid var(--rule);
+    border-radius: 999px;
+    background: var(--paper);
+    transition: border-color .15s ease, color .15s ease, background .15s ease;
+  }
+  .links a:hover { border-color: var(--model); color: var(--model); background: color-mix(in srgb, var(--model) 6%, var(--paper)); }
+  .links a[aria-disabled="true"] { color: var(--ink-3); border-style: dashed; pointer-events: none; }
+  .links svg { width: .85em; height: .85em; fill: none; stroke: currentColor; stroke-width: 1.8; }
+
+  /* ── Figures ──────────────────────────────────────────────────────── */
+  .fig { margin: 0; grid-column: 1 / -1; }
+  @media (min-width: 62rem) { .fig { grid-column: 2 / -1; } }
+  .sec > .fig { margin-top: .4rem; }
+
+  .fig .frame {
+    background: var(--well);
+    border: 1px solid var(--rule-2);
+    border-radius: 4px;
+    overflow: hidden;
+    line-height: 0;
+  }
+  .fig img { display: block; width: 100%; height: auto; }
+
+  /* Matplotlib figures carry their own light background, which reads as a hole
+     punched in the dark theme. Mat them on white in both themes so the light
+     ground looks chosen rather than leaked. */
+  .fig .frame.mat { background: #fff; padding: .5rem; }
+
+  .fig .slot {
+    display: none;
+    place-items: center;
+    aspect-ratio: 16 / 7;
+    font-family: var(--sans); font-size: .74rem; line-height: 1.5;
+    color: var(--ink-3); text-align: center; padding: 1.5rem;
+  }
+  .fig.empty img { display: none; }
+  .fig.empty .slot { display: grid; }
+  .fig .slot code {
+    font-family: var(--mono); font-size: .95em;
+    color: var(--ink-2);
+    background: color-mix(in srgb, var(--ink) 6%, transparent);
+    padding: .1rem .35rem; border-radius: 3px;
+  }
+
+  figcaption {
+    font-family: var(--sans);
+    font-size: .78rem; line-height: 1.55;
+    color: var(--ink-2);
+    margin-top: .7rem;
+    max-width: 54rem;
+  }
+  figcaption b { color: var(--ink); font-weight: 650; }
+
+  .fig-row { display: grid; gap: 1rem; grid-template-columns: 1fr; }
+  @media (min-width: 48rem) { .fig-row { grid-template-columns: 1fr 1fr; } }
+  /* panels sit in the row's own grid, not the section grid */
+  .fig-row > .fig { grid-column: auto; }
+
+  /* ── Math ─────────────────────────────────────────────────────────── */
+  /* .eq wrappers are emitted by build.mjs around each $$…$$ block. */
+  .eq {
+    margin: 1.3rem 0;
+    padding: .9rem 1rem;
+    background: var(--well);
+    border-left: 2px solid var(--rule);
+    border-radius: 0 3px 3px 0;
+    overflow-x: auto;
+  }
+  .eq .katex-display { margin: 0; }
+  .katex { font-size: 1.04em; color: var(--ink); }
+
+  /* KaTeX sizes rules and delimiters with explicit heights plus borders, so the
+     global border-box reset above breaks its layout. Opt its subtree back out.
+     KaTeX's own two border-box rules are more specific and still win. */
+  .katex, .katex * { box-sizing: content-box; }
+
+  /* a LaTeX error leaves its source on the page rather than vanishing */
+  .math-error {
+    font-family: var(--mono); font-size: .85em;
+    color: var(--free);
+    background: color-mix(in srgb, var(--free) 12%, transparent);
+    padding: .1rem .3rem; border-radius: 3px;
+  }
+
+  /* ── Legend chips ─────────────────────────────────────────────────── */
+  .legend { display: flex; flex-wrap: wrap; gap: 1rem; margin: 0 0 1rem; font-family: var(--sans); font-size: .76rem; color: var(--ink-2); }
+  .chip { display: inline-flex; align-items: center; gap: .42rem; }
+  .chip::before { content: ""; width: .6rem; height: .6rem; border-radius: 2px; background: var(--dot, var(--ink-3)); }
+  .chip.model { --dot: var(--model); }
+  .chip.free  { --dot: var(--free); }
+
+  /* ── Tables ───────────────────────────────────────────────────────── */
+  .table-wrap { overflow-x: auto; margin: 0 0 .7rem; }
+
+  table { border-collapse: collapse; width: 100%; font-size: .84rem; }
+
+  th, td {
+    text-align: right;
+    padding: .5rem .7rem;
+    border-bottom: 1px solid var(--rule-2);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    font-family: var(--mono);
+  }
+  th:first-child, td:first-child {
+    text-align: left; font-family: var(--sans); white-space: normal;
+  }
+
+  thead th {
+    font-family: var(--sans); font-size: .7rem; font-weight: 600;
+    letter-spacing: .06em; text-transform: uppercase;
+    color: var(--ink-3);
+    border-bottom: 1px solid var(--rule);
+    padding-bottom: .45rem;
+  }
+
+  tbody tr:last-child td { border-bottom: 1px solid var(--rule); }
+  td.best { color: var(--ink); font-weight: 600; }
+
+  /* aggregate row: ruled off and set in ink so it reads as a summary, not data */
+  tr.total td { border-top: 1px solid var(--rule); color: var(--ink); font-weight: 600; }
+
+  /* method marker in first column */
+  td.method { position: relative; padding-left: 1.1rem; }
+  td.method::before {
+    content: ""; position: absolute; left: 0; top: 50%; translate: 0 -50%;
+    width: 3px; height: 1.1em; border-radius: 1px; background: var(--dot, transparent);
+  }
+  tr.model td.method { --dot: var(--model); }
+  tr.free  td.method { --dot: var(--free); }
+
+  .table-note { font-family: var(--sans); font-size: .74rem; color: var(--ink-3); line-height: 1.55; margin: 0; }
+
+  /* ── Callout ──────────────────────────────────────────────────────── */
+  .callout {
+    background: var(--well);
+    border: 1px solid var(--rule-2);
+    border-radius: 4px;
+    padding: 1rem 1.1rem;
+    margin: 0 0 1.05rem;
+  }
+  .callout > :last-child { margin-bottom: 0; }
+  .callout .eyebrow { padding-top: 0; margin-bottom: .4rem; }
+
+  /* ── Code / BibTeX ────────────────────────────────────────────────── */
+  .code-block { position: relative; }
+
+  pre {
+    margin: 0;
+    background: var(--well);
+    border: 1px solid var(--rule-2);
+    border-radius: 4px;
+    padding: 1rem 1.1rem;
+    overflow-x: auto;
+    font-family: var(--mono); font-size: .78rem; line-height: 1.65;
+    color: var(--ink-2);
+  }
+  code { font-family: var(--mono); font-size: .88em; }
+  p code, li code { background: color-mix(in srgb, var(--ink) 6%, transparent); padding: .08rem .3rem; border-radius: 3px; color: var(--ink); }
+
+  .copy {
+    position: absolute; top: .55rem; right: .55rem;
+    font-family: var(--sans); font-size: .68rem; font-weight: 600;
+    letter-spacing: .04em; text-transform: uppercase;
+    color: var(--ink-3); background: var(--paper);
+    border: 1px solid var(--rule); border-radius: 3px;
+    padding: .25rem .5rem; cursor: pointer;
+    transition: color .15s ease, border-color .15s ease;
+  }
+  .copy:hover { color: var(--ink); border-color: var(--ink-3); }
+
+  /* ── Footer ───────────────────────────────────────────────────────── */
+  footer {
+    border-top: 1px solid var(--rule-2);
+    padding-block: 2rem 0;
+    font-family: var(--sans); font-size: .76rem; line-height: 1.6;
+    color: var(--ink-3);
+  }
+  footer p { margin-bottom: .6rem; }
+
+  @media (prefers-reduced-motion: reduce) {
+    * { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  }
+
+  html { scroll-behavior: smooth; scroll-padding-top: 4rem; }
+</style>
+
+
+<!-- ══ TOP BAR ═══════════════════════════════════════════ EDIT: short name ══ -->
+<header class="topbar">
+  <a class="mark" href="#top">CTRL</a>
+  <nav aria-label="Sections">
+    <a href="#tldr">TL;DR</a>
+    <a href="#abstract">Abstract</a>
+    <a href="#setup">Setup</a>
+    <a href="#method">Method</a>
+    <a href="#results">Results</a>
+    <a href="#limits">Limitations</a>
+    <a href="#cite">Cite</a>
+  </nav>
+</header>
+
+
+<main class="page" id="top">
+
+  <!-- ══ MASTHEAD ════════════════════════════════════════════════════════ -->
+  <section class="sec masthead">
+    <div class="col">
+
+      <!-- EDIT: title -->
+      <h1><span class="">Stochastic Environments Control: CT-SAC vs Energy-Based Controllers</span></h1>
+
+      <!-- EDIT: authors. Superscripts key into the affiliation line below. -->
+      <p class="authors">
+        William Earthman<sup>1</sup>
+        Chandrajit Bajaj<sup>1</sup>,<sup>2</sup>
+      </p>
+
+      <!-- EDIT: affiliations -->
+      <p class="affil">
+        <sup>1</sup><span class="">Oden Institute, UT Austin</span>
+        <sup>2</sup><span class="">Department of Computer Science, UT Austin</span>
+      </p>
+
+      <!-- EDIT: links. Delete any row you don't have; aria-disabled greys one out. -->
+      <div class="links">
+        <a href="https://github.com/liamearthman/windy-continuous-time-rl-envs">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18l-5-6 5-6M15 6l5 6-5 6"/></svg>
+          Code
+        </a>
+        <a href="https://claude.ai/code/artifact/9697efad-c379-4930-a69c-889cd971f315">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 9-14 9z"/></svg>
+          Interactive demo
+        </a>
+      </div>
+    </div>
+
+
+  </section>
+
+
+  <!-- ══ TL;DR ═══════════════════════════════════════════════════════════ -->
+  <section class="sec" id="tldr">
+    <div class="rail"><span class="eyebrow">TL;DR</span></div>
+    <div class="col">
+      <p class="lead">
+        On the windy pendulum, three CT-SAC policies averaged a 93% sustained-hold rate.
+        The Energy–Casimir controller held in 65% of trials and used about one-sixth as much
+        integrated squared torque. These preliminary results cover one wind setting. IDA-PBC on pendulum and
+        cart-pole results of CT-SAC vs IDA-PBC are in progress. 
+      </p>
+    </div>
+  </section>
+
+
+  <!-- ══ ABSTRACT ════════════════════════════════════════════════════════ -->
+  <section class="sec" id="abstract">
+    <div class="rail"><span class="eyebrow">Abstract</span></div>
+    <div class="col">
+      <p>
+        We built stochastic versions of the pendulum, cart-pole, and acrobot. The benchmark
+        reported here asks how well a controller can hold the pendulum upright while wind
+        continually perturbs it. CT-SAC acts on a history of position measurements. The
+        Energy–Casimir law from the PHAST paper uses the true momentum and known inertia.
+        Evaluating the learned PHAST dynamics and observer remains future work.
+      </p>
+      <p>
+        A separate <a href="https://github.com/liamearthman/windy-continuous-time-rl-envs/blob/c6e2d5d6962dc721db6e613b43881ee84ce65418/README.md#single-pendulum-comparison-from-a-github-download">full-state
+        IDA-PBC example</a> compares IDA-PBC, Energy–Casimir, and zero torque on one pendulum trajectory.
+      </p>
+    </div>
+  </section>
+
+
+  <!-- ══ SETUP ═══════════════════════════════════════════════════════════ -->
+  <section class="sec" id="setup">
+    <div class="rail"><span class="eyebrow">Setup</span></div>
+    <div class="col">
+      <h2><span class="">The system under study</span></h2>
+
+      <p class="">
+        Our first environment is the windy inverted pendulum. The control goal in this environment is to stabilize
+        the pendulum at the unstable equilibrium of $\theta = \pi$ for a specific length of time. We characterize stabilization
+        by being under a specific distance in phase space from upright for an alloted time period. 
+      </p>
+
+      <!-- Display math: just write $$…$$. The .eq wrapper is added at build time. -->
+      $$
+        \dot\theta = \frac{p}{I}, \qquad
+        \dot p = -mgL\sin\theta \;-\; D(\theta)\,\frac{p}{I} \;+\; u
+      $$
+
+      <p>
+        <span class="">
+          The equations above are our determinstic equations of motion. We add wind into the momentum equation by
+          $$dp = (-mgl \sin(\theta) - \frac{D(\theta) p}{I} + u)dt + \sigma(p)  \circ dW_t$$, where $\sigma(p)$ is a momentum
+          dependent wind and $dW_t$ is Brownian noise injected at each time step. 
+          Where $\sigma(p) = \sigma_{gust}+\lambda_{turb} \frac{|p|}{I}.$ We integrate using Stratonovich on 
+          Wong-Zakai grounds.  
+
+        </span>
+      </p>
+
+      <h3><span class="">Integration Scheme - Stochastic Heun</span></h3>
+      <ul>
+        <li><strong><span class=".eq">
+          $$\xi_i \sim \mathcal{N}(0,1), \Delta W_i = \sqrt{\Delta t} \xi_i\\
+          \sigma(p) = \sigma_{gust} + \lambda_{turb} |\frac{p}{I}|\\
+          f(\theta, p, u) = (-mgl \sin(\theta) - \frac{D(\theta)p}{I} + u)\\
+          \tilde{\theta} = \theta_i + \frac{p_i}{I} \Delta t \\
+          \tilde{p} = p_i + f(\theta_i, p_i, u) \Delta t + \sigma(p_i) \Delta W_i \\
+          \theta_{i + 1} = \theta_i + \frac{1}{2}(\frac{p_i}{I} + \frac{\tilde{p}}{I})\Delta t \\
+          p_{i+1} = p_i + \frac{1}{2}(f(\theta_i, p_i, u) + f(\tilde{\theta}, \tilde{p}, u)) \Delta t + 
+          \frac{1}{2}(\sigma(p_i) + \sigma(\tilde{p}))\Delta W_i 
+
+          $$
+
+
+        </span></strong> <span class="">Where u represents controller input (torque).</span></li>
+        <li><strong><span class="">Initial conditions.</span></strong> <span class="">The pendulum starts in a randomly normal distribution that is centered
+          around $\theta = \pi$, so $\theta_0 \sim \pi +  \mathcal{N}(0, 0.3)$, and $p_0 \sim \mathcal{N}(0,0.5)$.</span></li>
+        <li><strong><span class="">Observation.</span></strong> <span class="">In the q-only setting that we run CT-SAC in, the controller only sees
+          a sliding window of the last W positions measurements $[\cos \theta, \sin \theta]$ Where window length W is an experimental variable.</span></li>
+        <li><strong><span class="">Time step and horizon.</span></strong> <span class="">The reported pendulum benchmark uses a fixed step of 0.01 s.
+          Each episode runs for 1,000 steps (10 s). A hold covers the final 50 steps (0.5 s).</span></li>
+      </ul>
+
+
+
+      <h3>What the uncontrolled plant does</h3>
+
+      <p>
+        Before introducing any controller it is worth seeing the problem the controllers face. The
+        open-loop system ($u = 0$) has two equilibria: hanging at $\varphi = \pm\pi$ is a stable
+        spiral, and upright at $\varphi = 0$ is a saddle. Every trajectory that is not on the
+        saddle's stable manifold is carried away from upright and spirals into the hanging well.
+        Stabilising upright therefore means holding the system at an equilibrium the dynamics
+        actively reject — and the wind supplies a continual push off the stable manifold.
+      </p>
+    </div>
+
+    <figure class="fig" style="margin-top: 1.4rem;">
+      <div class="frame mat">
+        <img src="figures/phase-map-groundtruth.png"
+             alt="Open-loop phase map of the windy pendulum. Green streamlines show the deterministic drift field with a saddle at upright and stable spirals at the hanging positions; violet sample trajectories under wind spiral into the hanging wells."
+             onerror="this.closest('.fig').classList.add('empty')">
+        <div class="slot">
+          <span>Ground-truth phase map — <code>figures/phase-map-groundtruth.png</code></span>
+        </div>
+      </div>
+      <figcaption>
+        <b>Open-loop ($u = 0$) phase portrait of the windy pendulum,
+        $\sigma_\text{gust} = 0.1$, $\sigma_\text{turb} = 0.05$.</b>
+        Green streamlines are the deterministic drift field; violet curves are stochastic-Heun
+        sample paths under wind. Upright ($\varphi = 0$, ★) is a saddle and every sample orbit
+        eventually settles into one of the hanging spirals (●). No controller is involved — this is
+        the plant alone, and the target of the whole comparison is the one point the uncontrolled
+        dynamics will not stay at.
+      </figcaption>
+    </figure>
+    <div class="col">
+      <div class="callout">
+        <span class="eyebrow">Other environments</span>
+        <p class="">
+          Our remaining two windy environments are the cartpole, and acrobot. They are integrated in a similar way. The acrobot's dynamics are built
+          from Hamilton's equations, with $\dot q = \partial H/\partial p$ and conservative momentum drift $-\partial H/\partial q$. Damping and wind act on the momentum, and control torque is only
+          applied to the actuated joint. So we use a similar stochastic Heun scheme where
+          $$f_0 = b(H, x, u) \\
+          g_0 = \sigma(H, x, \sigma_{gust}, \sigma_{turb}) \\
+          x_{pred} = x + f_0 * dt + g_0 * dW \\
+          f_1 = b(H, x_{pred}, u)\\
+          g_1 = \sigma(H, x_pred, \sigma_{gust}, \sigma_{turb})\\
+          x_{next} = x + \frac{1}{2} (f_0 + f_1) * dt + \frac{1}{2}(g_0 + g_1) * dW
+          $$
+
+        </p>
+      </div>
+    </div>
+    <figure class="fig" style="margin-top: 2rem;">
+      <div class="frame mat">
+        <img src="figures/cartpole-ctsac.gif"
+             alt="A CT-SAC policy balancing a pole on a cart while stochastic wind perturbs it."
+             onerror="this.closest('.fig').classList.add('empty')">
+        <div class="slot">
+          <span>Hero figure — <code>figures/cartpole-ctsac.gif</code></span>
+        </div>
+      </div>
+      <figcaption>
+        <b>CT-SAC holding the windy cart-pole after 300k steps.</b>
+        Overlay reports the live gust in rad/s as a multiple of $\sigma$, alongside pole angle,
+        cart position and applied force. Here $\sigma_\text{gust} = 0.002$,
+        $\sigma_\text{turb} = 0.001$.
+      </figcaption>
+    </figure>
+  </section>
+
+
+  <!-- ══ METHOD ══════════════════════════════════════════════════════════ -->
+  <section class="sec" id="method">
+    <div class="rail"><span class="eyebrow">Method</span></div>
+    <div class="col">
+      <h2><span class="">The two controllers</span></h2>
+
+      <div class="legend">
+        <span class="chip model"><span class="">Energy-Casimir Controller</span></span>
+        <span class="chip free"><span class="">CT-SAC Controller</span></span>
+      </div>
+
+      <h3>Energy-Casimir controller</h3>
+
+      <p>
+        The plant above is port-Hamiltonian: writing $x = (\theta, p)$ and
+        $H(x) = \tfrac{p^2}{2I} - mgL\cos\theta$, its deterministic dynamics take the form
+        $\dot x = (J - R)\nabla H(x) + Gu$ with $J$ skew-symmetric and $R \succeq 0$ carrying
+        the damping $D(\theta)$. Energy-Casimir control exploits that structure directly: rather
+        than cancelling the physics and imposing a desired response, we attach a second
+        port-Hamiltonian system — the controller — through a power-preserving interconnection,
+        and shape the <em>combined</em> energy so that its minimum sits at the target.
+      </p>
+
+      <p>
+        The controller state here is a single virtual position $\xi$ driven by the plant velocity.
+        Under the interconnection, the quantity $C(x,\xi) = \xi - \theta$ is conserved along
+        closed-loop trajectories: it is a <strong>Casimir</strong>, a function the interconnection
+        structure cannot change. That is what makes the method work — because $\xi$ and $\theta$ are
+        locked together up to a constant, a potential built on $\xi$ acts on the plant coordinate,
+        and we may add it to the plant energy to form the Lyapunov candidate
+      </p>
+
+      $$
+        H_{cl}(x, \xi) \;=\; H_p(x) + H_c(\xi)= H_p(x) +  \tfrac{1}{2}k_c(\xi - q^\star)^2 .
+      $$
+
+      <p>
+        Shaping the potential fixes <em>where</em> the closed loop comes to rest; it does not make it
+        settle. Injecting damping on the passive output supplies the dissipation, giving the control law
+      </p>
+
+      $$
+        u \;=\; \underbrace{-k_c(\xi - q^\star)}_{\text{energy shaping}}
+              \;\underbrace{-\,D_\text{inj}\,\hat{\dot q}}_{\text{damping injection}},
+        \qquad
+        \dot\xi \;=\; \hat{\dot q} \;+\; k_\xi\,(\theta - \xi),
+      $$
+
+      <p>
+        where $q^\star = \pi$ is the upright target and $\hat{\dot q}$ is the velocity estimate.
+        The first term of $\dot\xi$ is the Casimir coupling proper. The second, weighted by $k_\xi$, is a
+        predictor–corrector that is <em>not</em> part of the conservative structure: integrating
+        $\hat{\dot q}$ alone lets $\xi$ drift away from $\theta$ whenever the estimate is biased, and the
+        correction pulls it back onto the measured position. We use the gains
+        $k_c = 15$, $D_\text{inj} = 2$, $k_\xi = 5$, taken unchanged from the PHAST configuration.
+      </p>
+
+      <h4>What the controller is told, and what it must estimate</h4>
+
+      <p>
+        Everything above is fixed by physics and design — no component is learned. The only quantity the
+        controller does not have outright is $\hat{\dot q}$, and it is precisely there that the comparison
+        against a model-free policy is decided. Only the full-state oracle appears in the results table. The two sensing configurations are:
+      </p>
+
+      <ul>
+        <li>
+          <strong>Full-state oracle.</strong> $\hat{\dot q} = p/I$ from the true momentum. Training-free,
+          and an <em>observability upper bound</em> rather than an optimal controller — it marks how well
+          this fixed control law can possibly do, not how well the task can be done.
+        </li>
+        <li>
+          <strong>q-only observer.</strong> $\hat{\dot q}$ is produced by a finite-difference + TCN observer
+          over a sliding window of the last 25 position measurements, matching the observation the RL policy
+          receives. This is the proposed comparison with matched observations.
+        </li>
+      </ul>
+
+      <p>
+        One implementation note, since it is easy to get wrong: our environment wraps $\theta$ to
+        $[-\pi,\pi]$ and the target $q^\star = \pi$ sits on that discontinuity, so $\xi$ is
+        integrated in wrapped error coordinates rather than absolute angle — otherwise both
+        $(\xi - q^\star)$ and $(\theta - \xi)$ jump by $2\pi$ at the goal.
+      </p>
+
+      <div class="callout">
+        <span class="eyebrow">What the guarantee covers</span>
+        <p>
+          With the interconnection intact, damping injection gives $\dot H_{cl} \leq 0$, and the
+          shaped potential has a minimum at upright provided $k_c > mgL$ — satisfied here, 15 against
+          9.81. Two things qualify that for what we actually run. The corrector
+          $k_\xi(\theta - \xi)$ sits outside the conservative structure, so $C$ is contracted rather
+          than conserved and the textbook bound is not inherited unchanged. And no such argument is
+          available under wind at all: the construction certifies behaviour against the deterministic
+          vector field, while $\sigma(p)\,dW_t$ injects energy the law has no term to anticipate. We
+          therefore treat the structural prior as buying <em>accuracy</em>, not stability under noise.
+        </p>
+      </div>
+
+
+      <h3>CT-SAC</h3>
+
+      <p>
+        Continuous-time Soft Actor-Critic: model-free, trained from scratch on the windy plant with
+        the same q-only window the Casimir observer gets. It is given no physics — the structural
+        prior handed to the Casimir side must be recovered from experience, if at all.
+      </p>
+
+      <p>
+        What makes it continuous-time rather than a discrete agent on a fine grid is that the
+        critic target is built from a step of length $\Delta t$ instead of a fixed per-tick discount,
+        with $\gamma$ replaced by $e^{-\beta\Delta t}$ and the temporal difference divided by
+        $\Delta t$:
+      </p>
+
+      $$
+        Q_\text{target} \;=\; r \;+\; \mathbb{E}[\tilde Q(s,a)]
+        \;+\; \frac{e^{-\beta\Delta t}\,\mathbb{E}[\tilde Q(s',a')] - \mathbb{E}[\tilde Q(s,a)]}{\Delta t}.
+      $$
+
+      <h4>Reward</h4>
+
+      <p>
+        With $\varphi = \operatorname{wrap}(\theta - \pi)$ and $\omega = p/I$, the base reward
+        penalises angle, velocity and torque:
+      </p>
+
+      $$
+        r_{\text{v0}} \;=\; -\big(\varphi^2 \;+\; 0.01\,\omega^2 \;+\; 10^{-4}u^2\big).
+      $$
+
+      <p>
+        This is enough to reach upright and not enough to stay there. Because the torque penalty is
+        paid every step while the angle penalty near upright is second-order, the policy settles at a
+        steady-state offset just outside the target ball — under-actuating against gravity is
+        cheaper than holding. Adding a per-step bonus for being inside the ball removes that
+        trade-off:
+      </p>
+
+      $$
+        r_{\text{v1}} \;=\; r_{\text{v0}} \;+\; b\,\mathbb{1}\!\left[\sqrt{\varphi^2 + \omega^2} < \epsilon\right],
+        \qquad \epsilon = 0.1,\;\; b = 1 .
+      $$
+
+      <div class="callout">
+        <span class="eyebrow">Disclosure</span>
+        <p>
+          The training bonus rewards each step spent inside the target ball. Evaluation requires
+          50 consecutive in-target steps at the end of the episode. The Energy–Casimir gains are fixed.
+        </p>
+      </div>
+
+      <p>
+        Configuration: MLP actor and critic $[400, 300]$ with ReLU, two critics, $\beta$-discount
+        $0.98$, $\tau = 0.02$, learning rate $7.3\times10^{-4}$, batch 256, replay buffer
+        $3\times10^{5}$, learning starts at $10^4$ steps, automatic entropy temperature. The evaluated checkpoints span 0.8 to 1.0 million training steps on q-only observations with a 25-frame window and torque capped at
+        $\pm 20$.
+      </p>
+
+      <h3>Metrics</h3>
+
+      <p>
+        Each controller is evaluated under the same wind setting and scored with the following metrics. Writing
+        $\varphi = \operatorname{wrap}(\theta - \pi)$ and $\omega = p/I$:
+      </p>
+
+      <ul>
+        <li>
+          <strong>Final error.</strong> Phase distance to upright at the last step,
+          $\sqrt{\varphi_T^2 + \omega_T^2}$.
+        </li>
+        <li>
+          <strong>Success (sustained hold).</strong> Reached the $\epsilon = 0.1$ ball
+          <em>and</em> stayed inside it for the final 50 steps — touching the target does not count.
+        </li>
+        <li>
+          <strong>Control effort.</strong> $\textstyle\int u^2\,dt$, accumulated over the episode.
+        </li>
+      </ul>
+
+    </div>
+  </section>
+
+
+  <!-- ══ RESULTS ═════════════════════════════════════════════════════════ -->
+  <section class="sec" id="results">
+    <div class="rail"><span class="eyebrow">Results</span></div>
+    <div class="col">
+      <h2>Near-upright pendulum results</h2>
+
+      <p>
+        <strong>Plant:</strong> <code>WindyPendulumEnv</code>, <code>sigma_gust=0.1</code>,
+        <code>sigma_turb=0.05</code>, <code>dt=0.01</code>, horizon 1000, torque cap $\pm 20$,
+        <code>init_mode=near_upright</code>. <strong>Metric:</strong> phase distance to upright,
+        <code>eps=0.1</code>, sustained over the final 50 steps.
+      </p>
+
+      <div class="legend">
+        <span class="chip model">Casimir oracle — full-state, training-free</span>
+        <span class="chip free">CT-SAC — q-only, learned</span>
+      </div>
+
+      <h3 id="reproduce">Reproduce this result</h3>
+      <p>Follow the <a href="https://github.com/liamearthman/windy-continuous-time-rl-envs/blob/c6e2d5d6962dc721db6e613b43881ee84ce65418/README.md">repository setup instructions</a>, then run this
+        command from the repository root. It evaluates the bundled CT-SAC seed 0 checkpoint.</p>
+      <div class="code-block">
+        <button class="copy" type="button" data-copy>Copy</button>
+<pre><code>MUJOCO_GL=disable python -m benchmarks.eval_control_metrics &#92;
+  --algo ct_sac --env_id windypendulum --mode top &#92;
+  --model_path benchmarks/checkpoints/windypendulum.pth &#92;
+  --seed 0 --n_episodes 20</code></pre>
+      </div>
+      <p><strong>Expected result</strong> &nbsp;16 holds in 20 near-upright episodes
+        (0.80 success rate), with mean integrated squared torque of 77.4.</p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Controller</th>
+              <th scope="col">Obs</th>
+              <th scope="col">Train</th>
+              <th scope="col">Success</th>
+              <th scope="col">Final phase distance</th>
+              <th scope="col">Effort</th>
+              <th scope="col">First entry (s)</th>
+              <th scope="col">n_ep</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="model">
+              <td class="method">Casimir oracle</td>
+              <td>full-state (true $p$, $I$)</td>
+              <td>none (fixed law)</td>
+              <td>0.65</td>
+              <td class="best">0.040</td>
+              <td class="best">9.8</td>
+              <td>1.31</td>
+              <td>20</td>
+            </tr>
+            <tr class="free">
+              <td class="method">CT-SAC seed 0</td>
+              <td>q-only (w=25)</td>
+              <td>1.0 M</td>
+              <td>0.80</td><td>0.084</td><td>77.4</td><td>0.23</td><td>20</td>
+            </tr>
+            <tr class="free">
+              <td class="method">CT-SAC seed 1</td>
+              <td>q-only (w=25)</td>
+              <td>0.8 M</td>
+              <td>1.00</td><td>0.032</td><td>51.4</td><td>0.21</td><td>20</td>
+            </tr>
+            <tr class="free">
+              <td class="method">CT-SAC seed 2</td>
+              <td>q-only (w=25)</td>
+              <td>1.0 M</td>
+              <td>1.00</td><td>0.071</td><td>63.2</td><td>0.26</td><td>20</td>
+            </tr>
+            <tr class="free total">
+              <td class="method">CT-SAC mean</td>
+              <td>q-only (w=25)</td>
+              <td>—</td>
+              <td class="best">0.93</td>
+              <td>0.063</td>
+              <td>64.0</td>
+              <td class="best">0.24</td>
+              <td>20</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p class="table-note">
+        Effort is $\textstyle\int u^2\,dt$. First entry is the time to first reach the target
+        among episodes that reached it. Each checkpoint and the oracle ran for 20 episodes.
+        The CT-SAC mean averages the three checkpoint rows.
+      </p>
+      <p>
+        At this wind setting the three CT-SAC checkpoints averaged 0.93 sustained holds per
+        episode and 64.0 integrated squared torque. The oracle averaged 0.65 and 9.8,
+        respectively. Its mean final phase distance was smaller (0.040 versus 0.063).
+        Final distance measures the last sample, while the hold rate measures the entire
+        final half-second.
+      </p>
+    </div>
+  </section>
+
+  <!-- ══ LIMITATIONS ═════════════════════════════════════════════════════ -->
+  <section class="sec" id="limits">
+    <div class="rail"><span class="eyebrow">Limitations</span></div>
+    <div class="col">
+      <h2>Limits of the comparison</h2>
+      <ul>
+        <li><strong>Controller inputs.</strong> The Energy–Casimir law uses true momentum.
+          A position-history observer would allow a comparison with matched observations.</li>
+        <li><strong>Wind and seeds.</strong> These trials cover one wind setting and three
+          CT-SAC training seeds. The evaluation seed ranges overlap across checkpoints.
+          A wind sweep with shared initial conditions and disturbances would test robustness.</li>
+        <li><strong>Sampling.</strong> All reported pendulum trials use a uniform 0.01 s step.
+          Performance under irregular sampling remains open.</li>
+      </ul>
+    </div>
+  </section>
+
+
+  <!-- ══ CITE ════════════════════════════════════════════════════════════ -->
+  <section class="sec" id="cite">
+    <div class="rail"><span class="eyebrow">Cite</span></div>
+    <div class="col">
+      <div class="code-block">
+        <button class="copy" type="button" data-copy>Copy</button>
+<pre><code>@misc{earthman2026windy,
+  title  = {Windy Pendulum Control: CT-SAC and an Oracle Energy–Casimir Controller},
+  author = {Earthman, William},
+  year   = {2026},
+  url    = {https://github.com/liamearthman/windy-continuous-time-rl-envs}
+}</code></pre>
+      </div>
+    </div>
+  </section>
+
+
+  <footer class="sec">
+    <div class="col">
+      <p>Oden Institute, UT Austin.</p>
+    </div>
+  </footer>
+
+</main>
+
+
+<script>
+  // Nav: mark the section currently in view.
+  (function () {
+    var links = Array.prototype.slice.call(document.querySelectorAll('.topbar nav a'));
+    var byId = {};
+    links.forEach(function (a) { byId[a.getAttribute('href').slice(1)] = a; });
+
+    var targets = Object.keys(byId)
+      .map(function (id) { return document.getElementById(id); })
+      .filter(Boolean);
+
+    if (!('IntersectionObserver' in window) || !targets.length) return;
+
+    var visible = new Set();
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) {
+        if (e.isIntersecting) visible.add(e.target.id); else visible.delete(e.target.id);
+      });
+      var first = targets.filter(function (t) { return visible.has(t.id); })[0];
+      links.forEach(function (a) { a.removeAttribute('aria-current'); });
+      if (first && byId[first.id]) byId[first.id].setAttribute('aria-current', 'true');
+    }, { rootMargin: '-25% 0px -65% 0px' });
+
+    targets.forEach(function (t) { io.observe(t); });
+  })();
+
+  // BibTeX copy button.
+  document.querySelectorAll('[data-copy]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var code = btn.parentElement.querySelector('code');
+      if (!code) return;
+      navigator.clipboard.writeText(code.textContent).then(function () {
+        btn.textContent = 'Copied';
+        setTimeout(function () { btn.textContent = 'Copy'; }, 1600);
+      }, function () {
+        btn.textContent = 'Press ⌘C';
+        setTimeout(function () { btn.textContent = 'Copy'; }, 2200);
+      });
+    });
+  });
+</script>
+
+
