@@ -58,6 +58,10 @@
   .seg button{flex:1 1 auto;font:inherit;font-size:12.5px;padding:6px 8px;cursor:pointer;
     background:transparent;color:var(--ink-2);border:1px solid var(--edge);border-radius:6px}
   .seg button[aria-pressed="true"]{background:var(--cart);border-color:var(--cart);color:#fff}
+  #ctrls button{flex:1 1 28%}
+  #ctrls.cart button{flex-basis:45%}
+  #idaInfo{font-size:12px;color:var(--ink-2)}
+  #idaInfo a{color:inherit;text-underline-offset:2px}
   .seg.plants button[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);
     color:var(--panel)}
   button:focus-visible{outline:2px solid var(--cart);outline-offset:2px}
@@ -125,6 +129,10 @@
       <div class="group">
         <div class="eyebrow">Controller</div>
         <div class="seg" id="ctrls"></div>
+        <div id="idaInfo" class="hide">
+          <span id="idaText"></span>
+          <a href="index.html#ida-pbc">How IDA-PBC works</a>
+        </div>
       </div>
       <div id="drive" class="row drive hide">
         <button class="act" data-dir="l">← Left</button>
@@ -221,7 +229,7 @@ const CART={
   params:[['mp','pole mass',0.02,1,0.01,2,' kg'],['mc','cart mass',0.2,4,0.05,2,' kg'],
           ['l','pole half-length',0.15,1.2,0.01,2,' m'],['g','gravity',1,20,0.1,1,' m/s²'],
           ['fmax','force limit',2,30,0.5,1,' N']],
-  ctrls:[['ctsac','CT-SAC'],['none','None'],['manual','Manual']],
+  ctrls:[['ctsac','CT-SAC'],['ida-pbc','IDA-PBC'],['none','None'],['manual','Manual']],
   legend:[['--cart','cart'],['--pole','pole'],['--wind','gust'],['--track','±12° · ±2.4 m']],
   z:[0,0,0,0], obuf:new Float32Array(16*3), XL:2.4, TL:12*Math.PI/180,
   vel(th,px,pth){const P=this.P,c=Math.cos(th),
@@ -283,7 +291,7 @@ const PEND={
   params:[['m','mass',0.2,3,0.05,2,' kg'],['L','length',0.3,2,0.05,2,' m'],
           ['g','gravity',1,20,0.01,2,' m/s²'],['bb','damping base',0,1.5,0.05,2],
           ['ba','damping ×|sin θ|',0,1.5,0.05,2],['tmax','torque limit',4,40,1,0,' N·m']],
-  ctrls:[['ctsac','CT-SAC'],['casimir','Casimir'],['none','None'],['manual','Manual']],
+  ctrls:[['ctsac','CT-SAC'],['ida-pbc','IDA-PBC'],['casimir','Casimir'],['none','None'],['manual','Manual']],
   legend:[['--pole','rod'],['--wind','gust'],['--alt','upright target'],['--track','ε = 0.1 ball']],
   th:Math.PI, p:0, obuf:new Float32Array(25*2), phi0:0, spread:true,
   I(){return this.P.m*this.P.L*this.P.L;},
@@ -347,6 +355,83 @@ const CAS={kc:15,dinj:2,xic:5,z:0,
   act(th,p,I,dt){const qd=p/I,u=-this.kc*this.z-this.dinj*qd;
     this.z+=(qd+this.xic*(wrap(th-Math.PI)-this.z))*dt;return u;}};
 
+/* Full-state IDA-PBC. Both laws return the requested input. The simulation
+   applies the same live actuator limit to every controller before stepping. */
+function pendulumIDA({th,p,P}){
+  // inverse_problem/control.py: upright is pi, K_p = 6 and k_d = 1.2.
+  const sin=Math.sin(th), omega=p/(P.m*P.L*P.L);
+  const damping=P.bb+P.ba*Math.abs(sin);
+  return (P.m*P.g*P.L+6)*sin+(damping-1.2)*omega;
+}
+
+// PHAST/ida_pbc_cartpole.py. Match the Python grid spacing, but only store
+// the nonnegative half of the cart-pole's active range (up to 12 degrees).
+function buildCartIDA({mc,mp,l,g},limit){
+  const m1=mc+mp, m2=mp*l, m3=(4/3)*mp*l*l, a=mp*g*l;
+  const b0=0.02, A0=0.7*b0*m2/m1, c0=3*b0*b0/A0, kp=1, Kv=8;
+  const h=1.05/10000, size=Math.ceil(limit/h)+2;
+  const A=new Float64Array(size), gamma=new Float64Array(size);
+  const gammaPrime=new Float64Array(size), phiPrime=new Float64Array(size);
+  const det=c=>m1*m3-m2*m2*c*c;
+  function derivative(t,y){
+    const c=Math.cos(t);
+    return 2*m2*Math.sin(t)*(m2*y*c-b0*m3)/det(c);
+  }
+
+  // Integrate the matching equation for the desired inertia from upright
+  // with RK4. Integrate gamma' with the same trapezoid rule as in Python.
+  A[0]=A0;
+  for(let i=0;i<size;i++){
+    const t=i*h, c=Math.cos(t), D=det(c);
+    if(i>0){
+      const y=A[i-1], mid=t-h/2;
+      const r1=derivative(t-h,y);
+      const r2=derivative(mid,y+h*r1/2);
+      const r3=derivative(mid,y+h*r2/2);
+      const r4=derivative(t,y+h*r3);
+      A[i]=y+h*(r1+2*r2+2*r3+r4)/6;
+    }
+    const k1=(A[i]*m1-b0*m2*c)/D, k2=(b0*m3-A[i]*m2*c)/D;
+    gammaPrime[i]=k2/k1;
+    phiPrime[i]=-a*Math.sin(t)/k1;
+    if(i>0) gamma[i]=gamma[i-1]+h*(gammaPrime[i-1]+gammaPrime[i])/2;
+  }
+
+  return function cartForce([x,th,px,pth]){
+    // A and gamma' are even. gamma and Phi' are odd about the upright.
+    const u=Math.abs(th)/h, i=Math.floor(u), f=u-i, sign=Math.sign(th);
+    const sample=table=>table[i]+f*(table[i+1]-table[i]);
+    const y=sample(A), c=Math.cos(th), s=Math.sin(th), D=det(c);
+    const detDesired=y*c0-b0*b0;
+    // The desired mass matrix uses (theta,x), the reverse of the plant state.
+    const vdTheta=(c0*pth-b0*px)/detDesired;
+    const vdX=(y*px-b0*pth)/detDesired;
+    const gradX=kp*(x-sign*sample(gamma));
+    const gradTheta=-0.5*derivative(th,y)*vdTheta**2
+                    +sign*sample(phiPrime)-gradX*sample(gammaPrime);
+
+    // Gyroscopic interconnection and cart row of M_d M^-1.
+    const scale=-m2*s/(detDesired*D*D);
+    const alpha1=scale*(-2*y*b0*c0*m1*m2*c+y*c0**2*m1*m3
+      +y*c0**2*m2**2*c**2+b0**3*m1*m2*c-b0*c0**2*m2*m3*c);
+    const alpha2=scale*(y*b0**2*m1*m2*c-y*c0**2*m2*m3*c
+      -b0**3*m1*m3-b0**3*m2**2*c**2+2*b0**2*c0*m2*m3*c);
+    const j=alpha1*pth+alpha2*px;
+    const rowTheta=(b0*m1-c0*m2*c)/D, rowX=(c0*m3-b0*m2*c)/D;
+    return -rowTheta*gradTheta-rowX*gradX-j*vdTheta-Kv*vdX;
+  };
+}
+
+let cartIDA;
+function idaAction(system){
+  if(system===PEND) return pendulumIDA(system);
+  const {mc,mp,l,g}=system.P;
+  if(!cartIDA || cartIDA.mc!==mc || cartIDA.mp!==mp || cartIDA.l!==l || cartIDA.g!==g){
+    cartIDA={mc,mp,l,g,act:buildCartIDA(system.P,system.TL)};
+  }
+  return cartIDA.act(system.z);
+}
+
 /* ================================== app ================================== */
 const $=id=>document.getElementById(id);
 let plant=CART, mode='ctsac', paused=false, steps=0, gust=0, force=0,
@@ -356,6 +441,7 @@ let plant=CART, mode='ctsac', paused=false, steps=0, gust=0, force=0,
 
 function buildRail(){
   const c=$('ctrls'); c.innerHTML='';
+  c.classList.toggle('cart',plant===CART);
   plant.ctrls.forEach(([k,label])=>{
     const b=document.createElement('button');
     b.dataset.m=k; b.textContent=label; b.setAttribute('aria-pressed',String(k===mode));
@@ -389,8 +475,9 @@ function buildRail(){
                   : 'Control is F·ẋ — power into the cart, not the pole.');
   $('foot').innerHTML=plant.foot+` The browser runs the CT-SAC policies with half-precision weights.
     In Manual mode, use the arrow keys or hold a direction button.`;
-  $('tag').textContent=plant.key==='cartpole'
-    ? 'CT-SAC · seed 0 · 300k steps' : 'CT-SAC · seed 0 · 1M steps';
+  $('idaText').textContent=plant===CART
+    ? 'Using the full state, IDA-PBC pushes the cart to balance the pole and return the cart to centre.'
+    : 'IDA-PBC uses angle and momentum to apply a restoring torque and damp the swing.';
 }
 
 function setWind(){
@@ -467,6 +554,12 @@ function hardReset(){plant.reset(); if(plant===PEND)CAS.reset(plant.th);
 }
 
 function refresh(){
+  $('idaInfo').classList.toggle('hide',mode!=='ida-pbc');
+  $('tag').textContent={
+    ctsac:plant===CART?'CT-SAC · seed 0 · 300k steps':'CT-SAC · seed 0 · 1M steps',
+    'ida-pbc':'IDA-PBC · full state', casimir:'Energy–Casimir · full state',
+    none:'No control', manual:'Manual control'
+  }[mode];
   $('drive').classList.toggle('hide',mode!=='manual');
   if(mode!=='manual') releaseKeys();
   const d=plant.derived();
@@ -711,6 +804,8 @@ function frame(now){
       const lim=plant===CART?plant.P.fmax:plant.P.tmax;
       if(mode==='ctsac'){
         const v=obsV[plant.key]; v.set(plant.obuf); force=NET[plant.key](v);
+      }else if(mode==='ida-pbc'){
+        force=idaAction(plant);
       }else if(mode==='casimir'){
         force=CAS.act(plant.th,plant.p,plant.I(),plant.dt);
       }else if(mode==='manual'){
