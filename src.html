@@ -337,6 +337,8 @@
   /* ── Legend chips ─────────────────────────────────────────────────── */
   .legend { display: flex; flex-wrap: wrap; gap: 1rem; margin: 0 0 1rem; font-family: var(--sans); font-size: .76rem; color: var(--ink-2); }
   .chip { display: inline-flex; align-items: center; gap: .42rem; }
+  a.chip { color: inherit; }
+  a.chip:hover { color: var(--ink); }
   .chip::before { content: ""; width: .6rem; height: .6rem; border-radius: 2px; background: var(--dot, var(--ink-3)); }
   .chip.model { --dot: var(--model); }
   .chip.free  { --dot: var(--free); }
@@ -394,7 +396,7 @@
   .callout > :last-child { margin-bottom: 0; }
   .callout .eyebrow { padding-top: 0; margin-bottom: .4rem; }
 
-  /* ── Code / BibTeX ────────────────────────────────────────────────── */
+  /* ── Code examples ────────────────────────────────────────────────── */
   .code-block { position: relative; }
 
   pre {
@@ -445,11 +447,9 @@
     <a href="#tldr">TL;DR</a>
     <a href="#abstract">Abstract</a>
     <a href="#setup">Setup</a>
-    <a href="#method">Method</a>
-    <a href="#ida-pbc">IDA-PBC</a>
+    <a href="#method">Methods</a>
     <a href="#results">Results</a>
     <a href="#limits">Limitations</a>
-    <a href="#cite">Cite</a>
   </nav>
 </header>
 
@@ -650,16 +650,17 @@
 
   <!-- ══ METHOD ══════════════════════════════════════════════════════════ -->
   <section class="sec" id="method">
-    <div class="rail"><span class="eyebrow">Method</span></div>
+    <div class="rail"><span class="eyebrow">Methods</span></div>
     <div class="col">
-      <h2>Controllers in the pendulum benchmark</h2>
+      <h2>Controllers and evaluation metrics</h2>
 
       <div class="legend">
-        <span class="chip model"><span class="">Energy-Casimir Controller</span></span>
-        <span class="chip free"><span class="">CT-SAC Controller</span></span>
+        <a class="chip model" href="#energy-casimir">Energy–Casimir</a>
+        <a class="chip model" href="#ida-pbc">IDA-PBC</a>
+        <a class="chip free" href="#ct-sac">CT-SAC</a>
       </div>
 
-      <h3>Energy-Casimir controller</h3>
+      <h3 id="energy-casimir">Energy–Casimir</h3>
 
       <p>
         The plant above is port-Hamiltonian: writing $x = (\theta, p)$ and
@@ -747,8 +748,72 @@
         </p>
       </div>
 
+      <h3 id="ida-pbc">IDA-PBC</h3>
 
-      <h3>CT-SAC</h3>
+      <p>
+        A small push sends an upright pendulum away from its target because its potential
+        energy is highest there. With <strong>interconnection and damping assignment
+        passivity-based control (IDA-PBC)</strong>, we choose a new energy function with
+        a minimum at upright. We then solve for the input that makes the system follow
+        those dynamics. The interconnection determines how energy moves between the
+        coordinates, and damping removes energy as the system settles.
+      </p>
+
+      <h4>Pendulum · applying torque at the pivot</h4>
+      <p>
+        Let $\varphi = \theta - \pi$ be the angle from upright and $\omega = p/I$ the
+        angular velocity. We keep the pendulum’s kinetic energy and choose a potential
+        that increases as the pendulum tips away from upright.
+      </p>
+
+      $$ H_d = \frac{p^2}{2I} + K_p(1-\cos\varphi) $$
+
+      <p>
+        The controller uses the measured angle and true momentum. It compensates for
+        gravity and the plant’s damping, then applies a restoring torque and a braking
+        torque. In the full-state example, $K_p = 6$ sets the restoring strength and
+        $k_d = 1.2$ sets the damping.
+      </p>
+
+      $$
+        \begin{aligned}
+          u &= mgL\sin\theta + D(\theta)\,\omega \\
+            &\quad - K_p\sin\varphi - k_d\,\omega .
+        \end{aligned}
+      $$
+
+      <p>
+        With the exact model, no wind and no torque clipping, this gives
+        $\dot H_d = -k_d\,\omega^2$. The pendulum loses energy whenever it moves.
+        A gust can add energy back, and the actuator can deliver only $\pm 20$ N·m.
+        The <a href="https://github.com/liamearthman/windy-continuous-time-rl-envs/blob/c6e2d5d6962dc721db6e613b43881ee84ce65418/README.md#single-pendulum-comparison-from-a-github-download">single-trajectory example</a>
+        lets you compare IDA-PBC, Energy–Casimir and zero torque under the same wind draws.
+      </p>
+
+      <h4>Cart-pole · balancing through cart motion</h4>
+      <p>
+        On the cart-pole, the motor pushes the cart horizontally. The pole turns freely
+        at the pivot. To catch a pole tipping to the right, the controller can accelerate
+        the cart to the right, bringing the pivot back under the pole. It must also bring
+        the cart back toward the centre of the track.
+      </p>
+      <p>
+        Our cart-pole design shapes both kinetic and potential energy. With
+        $q = (\theta, x)$ and $p = (p_\theta, p_x)$, the desired energy is
+      </p>
+
+      $$ H_d = \tfrac12 p^\top M_d^{-1}(\theta)\,p + V_d(\theta,x) . $$
+
+      <p>
+        The off-diagonal terms of the desired inertia matrix $M_d$ couple cart motion
+        to pole rotation. We choose $M_d$ and $V_d$ together so the unactuated pole
+        follows its physical equation of motion and the shaped energy has a local
+        minimum at $\theta = 0$, $x = 0$. Here the angle is measured from upright.
+        The controller reads both positions and momenta and applies a cart force
+        limited to $\pm 10$ N.
+      </p>
+
+      <h3 id="ct-sac">CT-SAC</h3>
 
       <p>
         Continuous-time Soft Actor-Critic: model-free, trained from scratch on the windy plant with
@@ -810,8 +875,9 @@
       <h3>Metrics</h3>
 
       <p>
-        Each controller is evaluated under the same wind setting and scored with the following metrics. Writing
-        $\varphi = \operatorname{wrap}(\theta - \pi)$ and $\omega = p/I$:
+        We evaluated Energy–Casimir and CT-SAC under the same wind conditions.
+        For these pendulum trials, we use the following metrics with
+        $\varphi = \operatorname{wrap}(\theta - \pi)$ and $\omega = p/I$.
       </p>
 
       <ul>
@@ -828,76 +894,6 @@
         </li>
       </ul>
 
-    </div>
-  </section>
-
-
-  <section class="sec" id="ida-pbc">
-    <div class="rail"><span class="eyebrow">IDA-PBC</span></div>
-    <div class="col">
-      <h2>How IDA-PBC makes upright stable</h2>
-      <p>
-        A small push sends an upright pendulum away from its target because its potential
-        energy is highest there. With <strong>interconnection and damping assignment
-        passivity-based control (IDA-PBC)</strong>, we choose a new energy function with
-        a minimum at upright. We then solve for the input that makes the system follow
-        those dynamics. The interconnection determines how energy moves between the
-        coordinates, and damping removes energy as the system settles.
-      </p>
-
-      <h3>Pendulum · applying torque at the pivot</h3>
-      <p>
-        Let $\varphi = \theta - \pi$ be the angle from upright and $\omega = p/I$ the
-        angular velocity. We keep the pendulum’s kinetic energy and choose a potential
-        that increases as the pendulum tips away from upright.
-      </p>
-
-      $$ H_d = \frac{p^2}{2I} + K_p(1-\cos\varphi) $$
-
-      <p>
-        The controller uses the measured angle and true momentum. It compensates for
-        gravity and the plant’s damping, then applies a restoring torque and a braking
-        torque. In the full-state example, $K_p = 6$ sets the restoring strength and
-        $k_d = 1.2$ sets the damping.
-      </p>
-
-      $$
-        \begin{aligned}
-          u &= mgL\sin\theta + D(\theta)\,\omega \\
-            &\quad - K_p\sin\varphi - k_d\,\omega .
-        \end{aligned}
-      $$
-
-      <p>
-        With the exact model, no wind and no torque clipping, this gives
-        $\dot H_d = -k_d\,\omega^2$. The pendulum loses energy whenever it moves.
-        A gust can add energy back, and the actuator can deliver only $\pm 20$ N·m.
-        The <a href="https://github.com/liamearthman/windy-continuous-time-rl-envs/blob/c6e2d5d6962dc721db6e613b43881ee84ce65418/README.md#single-pendulum-comparison-from-a-github-download">single-trajectory example</a>
-        lets you compare IDA-PBC, Energy–Casimir and zero torque under the same wind draws.
-      </p>
-
-      <h3>Cart-pole · balancing through cart motion</h3>
-      <p>
-        On the cart-pole, the motor pushes the cart horizontally. The pole turns freely
-        at the pivot. To catch a pole tipping to the right, the controller can accelerate
-        the cart to the right, bringing the pivot back under the pole. It must also bring
-        the cart back toward the centre of the track.
-      </p>
-      <p>
-        Our cart-pole design shapes both kinetic and potential energy. With
-        $q = (\theta, x)$ and $p = (p_\theta, p_x)$, the desired energy is
-      </p>
-
-      $$ H_d = \tfrac12 p^\top M_d^{-1}(\theta)\,p + V_d(\theta,x) . $$
-
-      <p>
-        The off-diagonal terms of the desired inertia matrix $M_d$ couple cart motion
-        to pole rotation. We choose $M_d$ and $V_d$ together so the unactuated pole
-        follows its physical equation of motion and the shaped energy has a local
-        minimum at $\theta = 0$, $x = 0$. Here the angle is measured from upright.
-        The controller reads both positions and momenta and applies a cart force
-        limited to $\pm 10$ N.
-      </p>
     </div>
   </section>
 
@@ -1022,23 +1018,6 @@
   </section>
 
 
-  <!-- ══ CITE ════════════════════════════════════════════════════════════ -->
-  <section class="sec" id="cite">
-    <div class="rail"><span class="eyebrow">Cite</span></div>
-    <div class="col">
-      <div class="code-block">
-        <button class="copy" type="button" data-copy>Copy</button>
-<pre><code>@misc{earthman2026windy,
-  title  = {Windy Pendulum Control: CT-SAC and an Oracle Energy–Casimir Controller},
-  author = {Earthman, William},
-  year   = {2026},
-  url    = {https://github.com/liamearthman/windy-continuous-time-rl-envs}
-}</code></pre>
-      </div>
-    </div>
-  </section>
-
-
   <footer class="sec">
     <div class="col">
       <p>Oden Institute, UT Austin.</p>
@@ -1074,7 +1053,7 @@
     targets.forEach(function (t) { io.observe(t); });
   })();
 
-  // BibTeX copy button.
+  // Copy the reproduction command.
   document.querySelectorAll('[data-copy]').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var code = btn.parentElement.querySelector('code');
